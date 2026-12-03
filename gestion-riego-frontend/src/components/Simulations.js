@@ -590,21 +590,24 @@ function Simulations() {
             // Crear el objeto de datos
             return {
                 Fecha: formatDate(date),
-                'Agua Útil (mm)': isHistorical ?
+                'Agua Util ZR (mm)': isHistorical ?
                     formatNumber(simulationData.aguaUtil[index]) :
                     formatNumber(simulationData.aguaUtilProyectada[index - simulationData.fechas.length]),
-                'Agua Útil Umbral (mm)': formatNumber(simulationData.aguaUtilUmbral[index]),
-                '% Agua Útil ZR': porcentajeAU,
-                '% Agua Útil 1m': porcentajeAU1m,
+                'Agua Util Umbral (mm)': formatNumber(simulationData.aguaUtilUmbral[index]),
+                '% Agua Util ZR': porcentajeAU,
+                'Agua Util 1m (mm)': formatNumber(aguaUtil1mCompleto[index] || 0),
+                '% Agua Util 1m': porcentajeAU1m,
+                'Agua Util 2m (mm)': formatNumber(aguaUtil2mCompleto[index] || 0),
+                '% Agua Util 2m': porcentajeAU2m,
                 'Lluvias (mm)': formatNumber(simulationData.lluvias[index] || 0),
                 'Lluvia Efectiva (mm)': formatNumber(simulationData.lluviasEfectivas[index] || 0),
                 'Riego (mm)': formatNumber(simulationData.riego[index] || 0),
                 'Estrato': simulationData.estratosDisponibles[index],
                 'KC': simulationData.kc[index] ? parseFloat(simulationData.kc[index]).toFixed(2) : '0.00',
-                'Evapotranspiración': parseFloat(simulationData.evapotranspiracion[index] || 0).toFixed(2),
+                'Evapotranspiracion': parseFloat(simulationData.evapotranspiracion[index] || 0).toFixed(2),
                 'ETC': etcValue,
-                'Capacidad Extracción': formatDecimal(simulationData.capacidadExtraccion[index] || 0),
-                'Estado Fenológico': estadoFenologico
+                'Capacidad Extraccion': formatDecimal(simulationData.capacidadExtraccion[index] || 0),
+                'Estado Fenologico': estadoFenologico
             };
         });
 
@@ -623,8 +626,8 @@ function Simulations() {
             ...csvData.map(row => headers.map(header => row[header]).join(','))
         ].join('\n');
 
-        // Crear el blob y descargar
-        const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+        // BOM para que Excel interprete correctamente UTF-8
+        const blob = new Blob(['﻿' + csvContent], { type: 'text/csv;charset=utf-8;' });
         const link = document.createElement('a');
         const url = URL.createObjectURL(blob);
         link.setAttribute('href', url);

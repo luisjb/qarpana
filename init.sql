@@ -916,7 +916,7 @@ ALTER TABLE cultivos ADD COLUMN IF NOT EXISTS temp_base_grados_dias NUMERIC DEFA
 
 -- Valores por defecto de temperatura base por especie de cultivo
 UPDATE cultivos SET temp_base_grados_dias = 6  WHERE UPPER(nombre_cultivo) LIKE '%GIRASOL%';
-UPDATE cultivos SET temp_base_grados_dias = 8  WHERE UPPER(nombre_cultivo) LIKE '%MAIZ%' OR nombre_cultivo ILIKE '%maíz%';
+UPDATE cultivos SET temp_base_grados_dias = 10 WHERE UPPER(nombre_cultivo) LIKE '%MAIZ%' OR nombre_cultivo ILIKE '%maíz%';
 UPDATE cultivos SET temp_base_grados_dias = 7  WHERE UPPER(nombre_cultivo) LIKE '%SOJA%';
 UPDATE cultivos SET temp_base_grados_dias = 0  WHERE UPPER(nombre_cultivo) LIKE '%TRIGO%';
 UPDATE cultivos SET temp_base_grados_dias = 10 WHERE UPPER(nombre_cultivo) LIKE '%SORGO%';
