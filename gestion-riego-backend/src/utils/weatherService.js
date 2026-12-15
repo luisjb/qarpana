@@ -1,7 +1,8 @@
 const axios = require('./axiosConfig');
 const pool = require('../db');
 const EToCalculator = require('./etoCalculator');
-const { calcularKCUnificado } = require('./kcCalculator'); 
+const { calcularKCUnificado } = require('./kcCalculator');
+const { calcularAbsorcionEfectiva } = require('./calculosHidricos');
 
 class WeatherService {
     constructor() {
@@ -31,9 +32,10 @@ class WeatherService {
                     const [lat, lon] = campo.ubicacion.split(',').map(coord => coord.trim());
                     const pronostico = await this.obtenerPronosticoCampo(lat, lon);
 
-                     // Obtener lotes activos del campo
+                     // Obtener lotes activos del campo (incluye parámetros CN)
                     const lotesResult = await client.query(`
-                        SELECT l.id, l.nombre_lote, l.cultivo_id, l.fecha_siembra
+                        SELECT l.id, l.nombre_lote, l.cultivo_id, l.fecha_siembra,
+                               l.cn_soil, l.cn_man, l.tita_sup, l.tita_sup_pmp, l.tita_sup_cc
                         FROM lotes l
                         WHERE l.campo_id = $1 AND l.activo = true
                     `, [campo.id]);
@@ -224,7 +226,7 @@ class WeatherService {
                 const etc = eto * kc;
                 //console.log(`Pronóstico - Día ${i+1}, fecha ${dia.fecha.toISOString().split('T')[0]}: ETo=${eto.toFixed(2)}, KC=${kc.toFixed(3)}, ETC=${etc.toFixed(2)}`);
     
-                const lluviaEfectiva = this.calcularLluviaEfectiva(parseFloat(dia.precipitaciones || 0));
+                const lluviaEfectiva = calcularAbsorcionEfectiva(parseFloat(dia.precipitaciones || 0), lote);
     
                 await client.query(`
                     INSERT INTO pronostico 
@@ -271,14 +273,7 @@ class WeatherService {
         }
     }
 
-    calcularLluviaEfectiva(precipitaciones) {
-        if (!precipitaciones || precipitaciones < 0) return 0;
-        if (precipitaciones < 15) {
-            return precipitaciones;
-        }
-        return 2.43 * Math.pow(precipitaciones, 0.667);
-    }
-
 }
+
 
 module.exports = new WeatherService();

@@ -22,7 +22,7 @@ exports.getSimulationData = async (req, res) => {
 
         const result = await pool.query(`
             SELECT l.*, c.nombre_cultivo, c.indice_crecimiento_radicular, c.indice_capacidad_extraccion,
-                    cd.fecha_cambio, cd.precipitaciones, cd.riego_cantidad, cd.evapotranspiracion,
+                    cd.fecha_cambio, cd.precipitaciones, cd.riego_cantidad, cd.riego_efectivo, cd.evapotranspiracion,
                     cd.agua_util_diaria, cd.lluvia_efectiva, cd.kc, cd.dias, cd.crecimiento_radicular,
                     cd.correccion_agua, cd.temp_max, cd.temp_min, cd.grados_dias, cd.radiacion,
                     l.porcentaje_agua_util_umbral, l.agua_util_total, l.capacidad_almacenamiento_2m, l.fecha_siembra, l.capacidad_extraccion,
@@ -159,7 +159,7 @@ exports.getSimulationData = async (req, res) => {
 
         // Función para calcular el agua útil acumulada por estratos
         const calcularAguaUtilPorEstratos = async (loteId, dia, valoresEstratos, aguaUtilTotal, porcentajeUmbral,
-            indice_crecimiento_radicular, evapotranspiracion, etc, lluvia_efectiva, riego_cantidad, correccion_agua,
+            indice_crecimiento_radicular, evapotranspiracion, etc, lluvia_efectiva, riego_cantidad, riego_efectivo, correccion_agua,
             aguaUtilAnterior, estratoAnterior, capacidad_extraccion, utilizarUnMetro, aguaUtil1mAnterior, aguaUtil2mAnterior, esPrimerDia) => {
 
 
@@ -270,7 +270,8 @@ exports.getSimulationData = async (req, res) => {
                 etcCalculado,
                 capacidadExtraccion
             );
-            const gananciaAgua = parseFloat(lluvia_efectiva || 0) + parseFloat(riego_cantidad || 0) + parseFloat(correccion_agua || 0);
+            const riegoEfectivo = riego_efectivo != null ? riego_efectivo : riego_cantidad;
+            const gananciaAgua = parseFloat(lluvia_efectiva || 0) + parseFloat(riegoEfectivo || 0) + parseFloat(correccion_agua || 0);
 
             // ETR independiente para 1m (usa el agua útil a 1m del día anterior)
             const au1mPrevValor = (!aguaUtil1mAnterior || aguaUtil1mAnterior <= 0) ? auInicial1m * 0.1 : aguaUtil1mAnterior;
@@ -382,6 +383,7 @@ exports.getSimulationData = async (req, res) => {
                 cambio.etc,
                 cambio.lluvia_efectiva,
                 cambio.riego_cantidad,
+                cambio.riego_efectivo,
                 cambio.correccion_agua,
                 index > 0 ? datosSimulacion[index - 1]?.aguaUtilDiaria : undefined,
                 index > 0 ? datosSimulacion[index - 1]?.estratosDisponibles : undefined,

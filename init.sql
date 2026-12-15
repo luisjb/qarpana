@@ -978,3 +978,18 @@ INSERT INTO fenologia_default (especie, etapa, dias, grados_dias, orden) VALUES
     ('TRIGO',    'Antesis - Fin PC',              152,  334,  4),
     ('TRIGO',    'Fin PC - Madurez Fisiológica',  167,  482,  5)
 ON CONFLICT DO NOTHING;
+
+-- CN / Curva Número: nuevos parámetros de lote
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS cn_soil NUMERIC;
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS cn_man NUMERIC DEFAULT 0;
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS tita_sup NUMERIC;
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS tita_sup_pmp NUMERIC;
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS tita_sup_cc NUMERIC;
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS grupo_hidrologico VARCHAR(1);
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS tipo_grano VARCHAR(20);
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS cobertura_suelo VARCHAR(30);
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS calidad_cobertura VARCHAR(10);
+ALTER TABLE lotes ADD COLUMN IF NOT EXISTS practica_manejo VARCHAR(30);
+
+-- Riego efectivo (con escorrentía descontada)
+ALTER TABLE cambios_diarios ADD COLUMN IF NOT EXISTS riego_efectivo NUMERIC;

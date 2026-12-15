@@ -1,0 +1,75 @@
+Sub Macro1()
+'
+' Macro1 Macro
+'
+
+'
+Rem REEMPLAZAR
+
+Rem If PP(i) < 15 Then
+Rem    PP_EF(i) = PP(i)
+Rem Else
+Rem     PP_EF(i) = 2.43 * PP(i) ^ 0.667
+Rem End If
+
+Rem POR ESTO
+Rem VALORES CONSTANTES QUE DEBEN INTRODUCIR
+Rem curva numero del suelo
+CN_SOIL = 70
+Rem Disminucion porcentual de la CN debido al manejo (residuos, terrazas, etc)
+CN_MAN = -10
+Rem Contenido volumetrico de agua a capacidad de campo (CC) y a punto de marchitez permanente (PMP) de la capa superior del suelo (aprox 30cm)
+TITA_SUP_PMP = 0.2
+TITA_SUP_CC = 0.35
+Rem VALORES QUE EL PROGRAMA LEE TODOS LOS DIAS
+Rem P = PP(i)
+Rem Precipitaciones
+P = 50.3
+Rem Contenido de agua volumetrico en la capa superior del suelo
+TITA_SUP = 0.3
+Rem Calculo diario de la CN y de la escorentia (a partir de la cual se calcula la precipitacion efectiva)
+Rem Ajuste de CN por Manejo
+CN2 = CN_SOIL * (100 + CN_MAN) / 100
+Rem ajuste de CN por contenido de agua de la capa superior (aprox 30 cm)
+CN1 = -16.91 + 1.348 * CN2 - 0.01379 * CN2 ^ 2 + 0.0001172 * CN2 ^ 3
+If CN1 < 0 Then CN1 = 0
+If CN1 > 100 Then CN1 = 100
+CN3 = 2.5838 + 1.9449 * CN2 - 0.014216 * CN2 ^ 2 + 0.000045829 * CN2 ^ 3
+If CN3 < 0 Then CN3 = 0
+If CN3 > 100 Then CN3 = 100
+If CN3 < CN2 Then CN3 = CN2
+Rem Ponderacion, se efectua lineal, sin factor de curvatura
+W_REL = (TITA_SUP - TITA_SUP_PMP) / (TITA_SUP_CC - TITA_SUP_PMP)
+Select Case W_REL
+Case Is <= 0
+    CN = CN1
+Case Is >= 1
+    CN = CN3
+Case Else
+    CN = CN1 + W_REL * (CN3 - CN1)
+End Select
+CN = CInt(CN)
+S = 254 * (100 / CN - 1)
+Rem calculo de escorrentia (RO)
+If P > 0.2 * S Then
+    RO = (P - 0.2 * S) ^ 2 / (P + 0.8 * S)
+End If
+If P <= 0.2 * S Then
+    RO = 0
+End If
+
+Rem PP_EF(i) = PP(i) - RO
+End Sub
+
+Datos a cargarse al momento de crear el lote
+GRUPOS HIDROLOGICOS		                        CN	        GRUPOS HIDROLOGICOS	A-B-C-D
+CURVA NÚMERO DE SUELO		                    CN_SOIL	    VALOR QUE SALE DEL ARBOL DE DESICIÓN	MANEJO ESPECIFICO
+DISMINUCION POR MANEJO		                    CN_MAN	    SEGUNDO AJUSTE EN PORCENTAJE PUEDE SER +O-	MANEJO ESPECIFICO
+CONTENIDO VOLUMETRICO (FIJO PARA CADA LOTE)		TITA CC		
+CONTENIDO VOLUMETRICO (FIJO PARA CADA LOTE)		TITA PMP		
+
+Datos que ya se toman        		
+PP REAL DIARIA		                            PP REAL		
+CONTENIDO AGUA A PMP (0-100) en mm		        AU_PMP		
+AJUSTE RIEGO POR CAUDAL/CARTA (%)		        AJUSTE_RIEGO		
+				

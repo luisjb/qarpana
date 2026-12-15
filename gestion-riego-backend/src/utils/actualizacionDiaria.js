@@ -1,5 +1,6 @@
 const pool = require('../db');
 const omixomService = require('./omixomService');
+const { calcularAbsorcionEfectiva } = require('./calculosHidricos');
 
 const sanitizeNumeric = (value) => {
     if (value === null || value === undefined || value === '') {
@@ -18,8 +19,8 @@ async function actualizacionDiaria() {
         //console.log('Consultando datos de estaciones meteorológicas...');
         const estacionesConsultadas = await consultarEstacionesMeteorologicas(client);
 
-        // Obtener todos los lotes activos
-        const lotesResult = await client.query('SELECT id, cultivo_id, fecha_siembra FROM lotes WHERE activo = true');
+        // Obtener todos los lotes activos (incluye parámetros CN)
+        const lotesResult = await client.query('SELECT id, cultivo_id, fecha_siembra, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE activo = true');
         
         // CORREGIDO: Procesar para la fecha de HOY (los datos de estación ya vienen acumulados para hoy)
         const hoy = new Date();
@@ -64,8 +65,8 @@ async function actualizacionDiaria() {
                     cambioDiario.precipitaciones = precipitacionesResult.rows[0].precipitaciones;
                 }
 
-                // Actualizar lluvia efectiva antes de otros cálculos
-                cambioDiario = actualizarLluviaEficiente(cambioDiario);
+                // Actualizar lluvia efectiva y riego efectivo antes de otros cálculos
+                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote);
 
                 // Actualizar crecimiento radicular
                 cambioDiario = await actualizarCrecimientoRadicular(client, lote, diasDesdeSiembra, cambioDiario);
@@ -76,8 +77,8 @@ async function actualizacionDiaria() {
                 // Actualizar capacidad de extracción
                 cambioDiario = await actualizarCapacidadExtraccion(client, lote, cambioDiario);
 
-                // Actualizar lluvia eficiente
-                cambioDiario = await actualizarLluviaEficiente(cambioDiario);
+                // Actualizar lluvia eficiente (segunda vez, con valores actualizados)
+                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote);
 
                 // Actualizar agua útil diaria
                 cambioDiario = await actualizarAguaUtilDiaria(client, lote, cambioDiario);
@@ -429,22 +430,17 @@ async function actualizarCapacidadExtraccion(client, lote, cambioDiario) {
     return cambioDiario;
 }
 
-function actualizarLluviaEficiente(cambioDiario) {
+function actualizarLluviaEficiente(cambioDiario, lote) {
     const precipitaciones = sanitizeNumeric(cambioDiario.precipitaciones);
-    
-    // Si no hay precipitaciones, la lluvia efectiva es 0
-    if (precipitaciones === null || precipitaciones === 0) {
-        cambioDiario.lluvia_efectiva = 0;
-        return cambioDiario;
-    }
+    const riego = sanitizeNumeric(cambioDiario.riego_cantidad);
 
-    // Aplicar la fórmula según corresponda
-    if (precipitaciones < 15) {
-        cambioDiario.lluvia_efectiva = precipitaciones;
-    } else {
-        // Fórmula: 2.43 * PP^0.667
-        cambioDiario.lluvia_efectiva = parseFloat((2.43 * Math.pow(precipitaciones, 0.667)).toFixed(2));
-    }
+    cambioDiario.lluvia_efectiva = (precipitaciones && precipitaciones > 0)
+        ? calcularAbsorcionEfectiva(precipitaciones, lote)
+        : 0;
+
+    cambioDiario.riego_efectivo = (riego && riego > 0)
+        ? calcularAbsorcionEfectiva(riego, lote)
+        : 0;
 
     return cambioDiario;
 }
@@ -482,7 +478,8 @@ async function actualizarAguaUtilDiaria(client, lote, cambioDiario) {
 
     // Calcular el agua útil diaria
     const perdidaAgua = Math.min(cambioDiario.capacidad_extraccion, evapotranspiracionKC);
-    cambioDiario.agua_util_diaria = aguaUtilDiaria - perdidaAgua + cambioDiario.lluvia_efectiva + (cambioDiario.riego_cantidad || 0);
+    const riegoEfectivo = cambioDiario.riego_efectivo != null ? cambioDiario.riego_efectivo : (cambioDiario.riego_cantidad || 0);
+    cambioDiario.agua_util_diaria = aguaUtilDiaria - perdidaAgua + cambioDiario.lluvia_efectiva + riegoEfectivo;
 
     // Actualizar el estrato alcanzado
     cambioDiario.estrato_alcanzado = estratoActual;
@@ -518,6 +515,7 @@ async function actualizarCambioDiario(client, cambioDiario) {
         etc,
         radiacion,
         grados_dias,
+        riego_efectivo,
     } = cambioDiario;
 
     const valoresParaInsertar = [
@@ -539,6 +537,7 @@ async function actualizarCambioDiario(client, cambioDiario) {
         sanitizeNumeric(etc),
         sanitizeNumeric(radiacion),
         sanitizeNumeric(grados_dias),
+        sanitizeNumeric(riego_efectivo),
     ];
 
     const query = `
@@ -560,9 +559,10 @@ async function actualizarCambioDiario(client, cambioDiario) {
             precipitaciones,
             etc,
             radiacion,
-            grados_dias
+            grados_dias,
+            riego_efectivo
         )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
         ON CONFLICT (lote_id, fecha_cambio)
         DO UPDATE SET
             dias = EXCLUDED.dias,
@@ -580,7 +580,8 @@ async function actualizarCambioDiario(client, cambioDiario) {
             precipitaciones = COALESCE(EXCLUDED.precipitaciones, cambios_diarios.precipitaciones),
             etc = COALESCE(EXCLUDED.etc, cambios_diarios.etc),
             radiacion = COALESCE(EXCLUDED.radiacion, cambios_diarios.radiacion),
-            grados_dias = COALESCE(EXCLUDED.grados_dias, cambios_diarios.grados_dias)
+            grados_dias = COALESCE(EXCLUDED.grados_dias, cambios_diarios.grados_dias),
+            riego_efectivo = COALESCE(EXCLUDED.riego_efectivo, cambios_diarios.riego_efectivo)
     `;
 
     try {

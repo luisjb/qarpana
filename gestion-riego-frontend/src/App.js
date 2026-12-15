@@ -12,8 +12,8 @@ import CambiosDiarios from './components/CambiosDiarios';
 import Simulaciones from './components/Simulations';
 import ResumenCirculos from './components/ResumenCirculos';
 import EstadoRiegoPage from './components/EstadoRiegoPage';
-import LandingPage from './components/LandingPage'; // Importa la landing page
-
+import LandingPage from './components/LandingPage';
+import UpdateBanner from './components/UpdateBanner';
 
 import axios from './axiosConfig';
 
@@ -115,6 +115,7 @@ function App() {
   return (
     <ThemeProvider theme={theme}>
       <CssBaseline />
+      <UpdateBanner />
       <Router>
         <Routes>
           <Route path="/" element={<LandingPage />} /> {/* Nueva ruta para la landing page */}

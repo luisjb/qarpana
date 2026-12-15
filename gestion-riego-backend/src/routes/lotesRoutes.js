@@ -5,25 +5,42 @@ const pool = require('../db');
 
 // Crear un nuevo lote
 router.post('/', verifyToken, async (req, res) => {
-    const { 
-        campo_id, 
-        nombre_lote, 
-        cultivo_id, 
-        especie, 
-        variedad, 
-        fecha_siembra, 
-        activo, 
-        campaña, 
-        porcentaje_agua_util_umbral, 
-        agua_util_total, 
+    const {
+        campo_id,
+        nombre_lote,
+        cultivo_id,
+        especie,
+        variedad,
+        fecha_siembra,
+        activo,
+        campaña,
+        porcentaje_agua_util_umbral,
+        agua_util_total,
         capacidad_almacenamiento_2m,
-        capacidad_extraccion 
+        capacidad_extraccion,
+        cn_soil,
+        cn_man,
+        tita_sup,
+        tita_sup_pmp,
+        tita_sup_cc,
+        grupo_hidrologico,
+        tipo_grano,
+        cobertura_suelo,
+        calidad_cobertura,
+        practica_manejo
     } = req.body;
-    
+
     try {
         const result = await pool.query(
-            'INSERT INTO lotes (campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id',
-            [campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion]
+            `INSERT INTO lotes (campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
+             porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion,
+             cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc,
+             grupo_hidrologico, tipo_grano, cobertura_suelo, calidad_cobertura, practica_manejo)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
+            [campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
+             porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion,
+             cn_soil || null, cn_man || null, tita_sup || null, tita_sup_pmp || null, tita_sup_cc || null,
+             grupo_hidrologico || null, tipo_grano || null, cobertura_suelo || null, calidad_cobertura || null, practica_manejo || null]
         );
 
         res.status(201).json({ message: 'Lote creado con éxito', loteId: result.rows[0].id });
@@ -53,7 +70,7 @@ router.get('/campo/:campoId', verifyToken, async (req, res) => {
             WITH campo_info AS (
                 SELECT nombre_campo FROM campos WHERE id = $1
             )
-            SELECT 
+            SELECT
                 c.nombre_campo,
                 l.id,
                 l.nombre_lote,
@@ -68,6 +85,16 @@ router.get('/campo/:campoId', verifyToken, async (req, res) => {
                 l.capacidad_almacenamiento_2m,
                 l.utilizar_un_metro,
                 l.capacidad_extraccion,
+                l.cn_soil,
+                l.cn_man,
+                l.tita_sup,
+                l.tita_sup_pmp,
+                l.tita_sup_cc,
+                l.grupo_hidrologico,
+                l.tipo_grano,
+                l.cobertura_suelo,
+                l.calidad_cobertura,
+                l.practica_manejo,
                 cu.nombre_cultivo,
                 cu.indice_capacidad_extraccion
             FROM campo_info c
@@ -97,7 +124,10 @@ router.get('/campo/:campoId', verifyToken, async (req, res) => {
 // Actualizar un lote
 router.put('/:loteId', verifyToken, async (req, res) => {
     const { loteId } = req.params;
-    const { nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion } = req.body;
+    const { nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral,
+            agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion,
+            cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc,
+            grupo_hidrologico, tipo_grano, cobertura_suelo, calidad_cobertura, practica_manejo } = req.body;
 
     try {
         if (utilizar_un_metro !== undefined && Object.keys(req.body).length === 1) {
@@ -105,16 +135,26 @@ router.put('/:loteId', verifyToken, async (req, res) => {
                 'UPDATE lotes SET utilizar_un_metro = $1 WHERE id = $2 RETURNING *',
                 [utilizar_un_metro, loteId]
             );
-            
+
             if (updateResult.rows.length === 0) {
                 return res.status(404).json({ error: 'Lote no encontrado' });
             }
-            
+
             return res.json(updateResult.rows[0]);
         }
         const result = await pool.query(
-            'UPDATE lotes SET nombre_lote = $1, cultivo_id = $2, especie = $3, variedad = $4, fecha_siembra = $5, activo = $6, campaña = $7, porcentaje_agua_util_umbral = $8, agua_util_total = $9, capacidad_almacenamiento_2m = $10, utilizar_un_metro = COALESCE($11, utilizar_un_metro), capacidad_extraccion = $12 WHERE id = $13 RETURNING *',
-            [nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion, loteId]
+            `UPDATE lotes SET nombre_lote = $1, cultivo_id = $2, especie = $3, variedad = $4, fecha_siembra = $5,
+             activo = $6, campaña = $7, porcentaje_agua_util_umbral = $8, agua_util_total = $9,
+             capacidad_almacenamiento_2m = $10, utilizar_un_metro = COALESCE($11, utilizar_un_metro),
+             capacidad_extraccion = $12,
+             cn_soil = $13, cn_man = $14, tita_sup = $15, tita_sup_pmp = $16, tita_sup_cc = $17,
+             grupo_hidrologico = $18, tipo_grano = $19, cobertura_suelo = $20, calidad_cobertura = $21, practica_manejo = $22
+             WHERE id = $23 RETURNING *`,
+            [nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
+             porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion,
+             cn_soil || null, cn_man || null, tita_sup || null, tita_sup_pmp || null, tita_sup_cc || null,
+             grupo_hidrologico || null, tipo_grano || null, cobertura_suelo || null, calidad_cobertura || null, practica_manejo || null,
+             loteId]
         );
 
         if (result.rows.length === 0) {

@@ -3,6 +3,7 @@ const router = express.Router();
 const pool = require('../db');
 const { verifyToken } = require('../middleware/auth');
 const { calcularKCUnificado } = require('../utils/kcCalculator');
+const { calcularAbsorcionEfectiva } = require('../utils/calculosHidricos');
 
 
 
@@ -70,13 +71,6 @@ async function calcularGradosDias(client, loteId, tempMax, tempMin) {
     return Math.max(0, parseFloat((((tempMax + tempMin) / 2) - tempBase).toFixed(2)));
 }
 
-// Calcular lluvia efectiva
-function calcularLluviaEfectiva(precipitaciones) {
-    const pp = convertToNumberOrZero(precipitaciones);
-    if (pp === 0) return 0;
-    if (pp < 15) return pp;
-    return parseFloat((2.43 * Math.pow(pp, 0.667)).toFixed(2));
-}
 
 // Obtener todos los cambios diarios para un lote
 router.get('/:loteId', verifyToken, async (req, res) => {
@@ -143,9 +137,9 @@ router.post('/', verifyToken, async (req, res) => {
             return res.status(400).json({ error: 'La temperatura mínima no puede ser mayor que la máxima' });
         }
 
-        // Obtener fecha de siembra y datos del lote
+        // Obtener fecha de siembra y datos del lote (incluye parámetros CN)
         const { rows } = await client.query(
-            'SELECT fecha_siembra, cultivo_id FROM lotes WHERE id = $1 AND activo = true',
+            'SELECT fecha_siembra, cultivo_id, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1 AND activo = true',
             [lote_id]
         );
 
@@ -216,13 +210,13 @@ router.post('/', verifyToken, async (req, res) => {
         }
 
         // Calcular KC y ETC de forma segura
-        let kc, etc, lluvia_efectiva;
+        let kc, etc, lluvia_efectiva, riego_efectivo;
         try {
             // Usar función unificada para calcular KC
             kc = await calcularKCUnificado(client, lote_id, diasDesdeSiembra);
             if (kc === null) {
                 await client.query('ROLLBACK');
-                return res.status(400).json({ 
+                return res.status(400).json({
                     error: 'No se puede calcular KC para este lote',
                     details: `No hay coeficientes KC definidos para el día ${diasDesdeSiembra} del lote ${lote_id}. ` +
                             'Por favor, configure los coeficientes KC del cultivo antes de crear cambios diarios.',
@@ -230,32 +224,31 @@ router.post('/', verifyToken, async (req, res) => {
                     diasDesdeSiembra: diasDesdeSiembra
                 });
             }
-            
+
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
-            lluvia_efectiva = calcularLluviaEfectiva(safePrecipitaciones);
-            
-            // Validación adicional de lluvia efectiva
-            if (isNaN(lluvia_efectiva)) {
-                console.warn(`Lluvia efectiva resultó en NaN: de ${safePrecipitaciones}`);
-                lluvia_efectiva = 0;
-            }
-            
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, loteInfo);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, loteInfo);
+
+            if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
+            if (isNaN(riego_efectivo)) riego_efectivo = 0;
+
         } catch (error) {
             console.error('Error al calcular KC, ETC o lluvia efectiva:', error);
-            kc = null;  // Valor por defecto
+            kc = null;
             etc = 0;
             lluvia_efectiva = 0;
+            riego_efectivo = 0;
         }
 
         // Insertar en la base de datos con valores validados
         const insertResult = await client.query(
-            `INSERT INTO cambios_diarios 
-            (lote_id, fecha_cambio, riego_cantidad, riego_fecha_inicio, 
+            `INSERT INTO cambios_diarios
+            (lote_id, fecha_cambio, riego_cantidad, riego_fecha_inicio,
              precipitaciones, humedad, temperatura, evapotranspiracion,
              lluvia_efectiva, etc, kc, dias, correccion_agua,
-             temp_max, temp_min, grados_dias) 
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) 
+             temp_max, temp_min, grados_dias, riego_efectivo)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
             RETURNING *`,
             [
                 lote_id,
@@ -273,7 +266,8 @@ router.post('/', verifyToken, async (req, res) => {
                 safeCorreccion,
                 safeTempMax,
                 safeTempMin,
-                await calcularGradosDias(client, lote_id, safeTempMax, safeTempMin)
+                await calcularGradosDias(client, lote_id, safeTempMax, safeTempMin),
+                riego_efectivo
             ]
         );
 
@@ -328,10 +322,10 @@ router.put('/:id', verifyToken, async (req, res) => {
         const safeTemperatura = parseFloat(temperatura) || 0;
         const safeEvapotranspiracion = parseFloat(evapotranspiracion) || 0;
 
-        // Obtener el lote_id del cambio diario actual
+        // Obtener el lote_id del cambio diario actual (incluye parámetros CN)
         const { rows: [cambioActual] } = await client.query(
             `SELECT cd.lote_id, cd.fecha_cambio, cd.correccion_agua, cd.temp_max, cd.temp_min,
-                    l.fecha_siembra
+                    l.fecha_siembra, l.cn_soil, l.cn_man, l.tita_sup, l.tita_sup_pmp, l.tita_sup_cc
              FROM cambios_diarios cd JOIN lotes l ON cd.lote_id = l.id WHERE cd.id = $1`,
             [id]
         );
@@ -385,7 +379,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         }
         
         // Calcular KC y ETC de forma segura
-        let kc, etc, lluvia_efectiva;
+        let kc, etc, lluvia_efectiva, riego_efectivo;
         try {
             // Usar función unificada para calcular KC
             kc = await calcularKCUnificado(client, cambioActual.lote_id, diasDesdeSiembra);
@@ -402,23 +396,22 @@ router.put('/:id', verifyToken, async (req, res) => {
             
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
-            lluvia_efectiva = calcularLluviaEfectiva(safePrecipitaciones);
-            
-            // Validación adicional de lluvia efectiva
-            if (isNaN(lluvia_efectiva)) {
-                console.warn(`Lluvia efectiva resultó en NaN: de ${safePrecipitaciones}`);
-                lluvia_efectiva = 0;
-            }
-            
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, cambioActual);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, cambioActual);
+
+            if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
+            if (isNaN(riego_efectivo)) riego_efectivo = 0;
+
         } catch (error) {
             console.error('Error al calcular KC, ETC o lluvia efectiva:', error);
-            kc = 0.8;  // Valor por defecto actualizado
+            kc = 0.8;
             etc = 0;
             lluvia_efectiva = 0;
+            riego_efectivo = 0;
         }
 
         const { rows } = await client.query(
-            `UPDATE cambios_diarios SET 
+            `UPDATE cambios_diarios SET
             riego_cantidad = $1,
             riego_fecha_inicio = $2,
             precipitaciones = $3,
@@ -431,8 +424,9 @@ router.put('/:id', verifyToken, async (req, res) => {
             correccion_agua = $10,
             temp_max = $11,
             temp_min = $12,
-            grados_dias = $13
-            WHERE id = $14
+            grados_dias = $13,
+            riego_efectivo = $14
+            WHERE id = $15
             RETURNING *`,
             [
                 safeRiego,
@@ -448,6 +442,7 @@ router.put('/:id', verifyToken, async (req, res) => {
                 safeTempMax,
                 safeTempMin,
                 gradosDias,
+                riego_efectivo,
                 id
             ]
         );
@@ -512,9 +507,9 @@ router.post('/evapotranspiracion-masiva', verifyToken, async (req, res) => {
                     [loteId, fecha]
                 );
 
-                // Obtener datos necesarios del lote
+                // Obtener datos necesarios del lote (incluye parámetros CN)
                 const { rows: [loteInfo] } = await client.query(
-                    'SELECT fecha_siembra FROM lotes WHERE id = $1',
+                    'SELECT fecha_siembra, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1',
                     [loteId]
                 );
 
@@ -530,7 +525,7 @@ router.post('/evapotranspiracion-masiva', verifyToken, async (req, res) => {
                     continue; // Saltar este lote y continuar con el siguiente
                 }
                 const etc = calcularETC(evapotranspiracion, kc);
-                const lluvia_efectiva = precipitaciones ? calcularLluviaEfectiva(precipitaciones) : 0;
+                const lluvia_efectiva = precipitaciones ? calcularAbsorcionEfectiva(precipitaciones, loteInfo) : 0;
 
                 if (existingRecord) {
                     // Actualizar registro existente

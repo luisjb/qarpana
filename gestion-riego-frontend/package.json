@@ -32,7 +32,7 @@
   },
   "scripts": {
     "start": "react-scripts start",
-    "prebuild": "node -e \"require('fs').writeFileSync('public/version.json', JSON.stringify({buildTime: Date.now()}))\"",
+    "prebuild": "node -e \"const fs=require('fs'),t=Date.now();fs.writeFileSync('public/version.json',JSON.stringify({buildTime:t}));const sw=fs.readFileSync('public/service-worker.js','utf8');fs.writeFileSync('public/service-worker.js',sw.replace('BUILD_PLACEHOLDER',t));\"",
     "build": "react-scripts build",
     "test": "react-scripts test",
     "eject": "react-scripts eject"
