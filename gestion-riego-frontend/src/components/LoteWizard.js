@@ -60,7 +60,7 @@ const EMPTY_LOTE = {
     practica_manejo: '',
     cn_soil: '',
     cn_man: '',
-    tita_sup: '',
+    au_pmp: '',
     tita_sup_pmp: '',
     tita_sup_cc: '',
 };
@@ -84,7 +84,7 @@ export default function LoteWizard({ open, onClose, onSave, editingLote, cultivo
                     ...editingLote,
                     cn_man: editingLote.cn_man ?? '',
                     cn_soil: editingLote.cn_soil ?? '',
-                    tita_sup: editingLote.tita_sup ?? '',
+                    au_pmp: editingLote.au_pmp ?? '',
                     tita_sup_pmp: editingLote.tita_sup_pmp ?? '',
                     tita_sup_cc: editingLote.tita_sup_cc ?? '',
                     grupo_hidrologico: editingLote.grupo_hidrologico ?? '',
@@ -157,7 +157,7 @@ export default function LoteWizard({ open, onClose, onSave, editingLote, cultivo
             capacidad_extraccion: data.capacidad_extraccion !== '' ? parseFloat(data.capacidad_extraccion) : null,
             cn_soil: data.cn_soil !== '' ? parseFloat(data.cn_soil) : null,
             cn_man: data.cn_man !== '' ? parseFloat(data.cn_man) : null,
-            tita_sup: data.tita_sup !== '' ? parseFloat(data.tita_sup) : null,
+            au_pmp: data.au_pmp !== '' ? parseFloat(data.au_pmp) : null,
             tita_sup_pmp: data.tita_sup_pmp !== '' ? parseFloat(data.tita_sup_pmp) : null,
             tita_sup_cc: data.tita_sup_cc !== '' ? parseFloat(data.tita_sup_cc) : null,
             grupo_hidrologico: data.grupo_hidrologico || null,
@@ -387,11 +387,11 @@ export default function LoteWizard({ open, onClose, onSave, editingLote, cultivo
                         </Typography>
                         <Grid container spacing={2}>
                             <Grid item xs={12} sm={4}>
-                                <TextField fullWidth label="θ sup actual (m³/m³)" type="number"
-                                    value={data.tita_sup}
-                                    onChange={e => set('tita_sup', e.target.value)}
-                                    InputProps={{ inputProps: { min: 0, max: 1, step: 0.01 } }}
-                                    helperText="Humedad superficial actual" />
+                                <TextField fullWidth label="Agua al PMP (mm)" type="number"
+                                    value={data.au_pmp}
+                                    onChange={e => set('au_pmp', e.target.value)}
+                                    InputProps={{ inputProps: { min: 0, step: 1 } }}
+                                    helperText="Contenido de agua en el suelo al PMP (mm, fijo del lote)" />
                             </Grid>
                             <Grid item xs={12} sm={4}>
                                 <TextField fullWidth label="θ sup PMP (m³/m³)" type="number"
@@ -410,7 +410,7 @@ export default function LoteWizard({ open, onClose, onSave, editingLote, cultivo
                         </Grid>
                         <Box sx={{ mt: 2, p: 1.5, bgcolor: 'action.hover', borderRadius: 1 }}>
                             <Typography variant="body2" color="text.secondary">
-                                Si los tres valores son válidos, el CN se interpolará entre CN₁ (seco) y CN₃ (húmedo). Sin estos valores se usa CN₂ (condición media).
+                                El CN se ajusta diariamente usando el agua útil del balance hídrico. Si los tres valores son válidos, el CN se interpolará entre CN₁ (seco) y CN₃ (húmedo). Sin estos valores se usa CN₂ (condición media).
                             </Typography>
                         </Box>
                     </Box>

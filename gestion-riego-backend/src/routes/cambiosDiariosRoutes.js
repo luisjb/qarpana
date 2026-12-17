@@ -139,7 +139,7 @@ router.post('/', verifyToken, async (req, res) => {
 
         // Obtener fecha de siembra y datos del lote (incluye parámetros CN)
         const { rows } = await client.query(
-            'SELECT fecha_siembra, cultivo_id, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1 AND activo = true',
+            'SELECT fecha_siembra, cultivo_id, cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1 AND activo = true',
             [lote_id]
         );
 
@@ -227,8 +227,16 @@ router.post('/', verifyToken, async (req, res) => {
 
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
-            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, loteInfo);
-            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, loteInfo);
+
+            // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
+            const { rows: prevAuRows } = await client.query(
+                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                [lote_id, fecha_cambio]
+            );
+            const aguaUtilAnterior = prevAuRows.length > 0 ? parseFloat(prevAuRows[0].agua_util_diaria) || 0 : 0;
+
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, loteInfo, aguaUtilAnterior);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, loteInfo, aguaUtilAnterior);
 
             if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
             if (isNaN(riego_efectivo)) riego_efectivo = 0;
@@ -325,7 +333,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         // Obtener el lote_id del cambio diario actual (incluye parámetros CN)
         const { rows: [cambioActual] } = await client.query(
             `SELECT cd.lote_id, cd.fecha_cambio, cd.correccion_agua, cd.temp_max, cd.temp_min,
-                    l.fecha_siembra, l.cn_soil, l.cn_man, l.tita_sup, l.tita_sup_pmp, l.tita_sup_cc
+                    l.fecha_siembra, l.cn_soil, l.cn_man, l.au_pmp, l.tita_sup_pmp, l.tita_sup_cc
              FROM cambios_diarios cd JOIN lotes l ON cd.lote_id = l.id WHERE cd.id = $1`,
             [id]
         );
@@ -396,8 +404,16 @@ router.put('/:id', verifyToken, async (req, res) => {
             
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
-            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, cambioActual);
-            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, cambioActual);
+
+            // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
+            const { rows: prevAuRowsPut } = await client.query(
+                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                [cambioActual.lote_id, cambioActual.fecha_cambio]
+            );
+            const aguaUtilAnteriorPut = prevAuRowsPut.length > 0 ? parseFloat(prevAuRowsPut[0].agua_util_diaria) || 0 : 0;
+
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, cambioActual, aguaUtilAnteriorPut);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, cambioActual, aguaUtilAnteriorPut);
 
             if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
             if (isNaN(riego_efectivo)) riego_efectivo = 0;
@@ -509,9 +525,16 @@ router.post('/evapotranspiracion-masiva', verifyToken, async (req, res) => {
 
                 // Obtener datos necesarios del lote (incluye parámetros CN)
                 const { rows: [loteInfo] } = await client.query(
-                    'SELECT fecha_siembra, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1',
+                    'SELECT fecha_siembra, cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1',
                     [loteId]
                 );
+
+                // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
+                const { rows: prevAuMasiva } = await client.query(
+                    'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                    [loteId, fecha]
+                );
+                const aguaUtilAnteriorMasiva = prevAuMasiva.length > 0 ? parseFloat(prevAuMasiva[0].agua_util_diaria) || 0 : 0;
 
                 // Calcular días desde siembra
                 const diasDesdeSiembra = Math.floor(
@@ -525,7 +548,7 @@ router.post('/evapotranspiracion-masiva', verifyToken, async (req, res) => {
                     continue; // Saltar este lote y continuar con el siguiente
                 }
                 const etc = calcularETC(evapotranspiracion, kc);
-                const lluvia_efectiva = precipitaciones ? calcularAbsorcionEfectiva(precipitaciones, loteInfo) : 0;
+                const lluvia_efectiva = precipitaciones ? calcularAbsorcionEfectiva(precipitaciones, loteInfo, aguaUtilAnteriorMasiva) : 0;
 
                 if (existingRecord) {
                     // Actualizar registro existente

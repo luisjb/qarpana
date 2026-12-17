@@ -20,7 +20,7 @@ async function actualizacionDiaria() {
         const estacionesConsultadas = await consultarEstacionesMeteorologicas(client);
 
         // Obtener todos los lotes activos (incluye parámetros CN)
-        const lotesResult = await client.query('SELECT id, cultivo_id, fecha_siembra, cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc FROM lotes WHERE activo = true');
+        const lotesResult = await client.query('SELECT id, cultivo_id, fecha_siembra, cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc FROM lotes WHERE activo = true');
         
         // CORREGIDO: Procesar para la fecha de HOY (los datos de estación ya vienen acumulados para hoy)
         const hoy = new Date();
@@ -65,8 +65,15 @@ async function actualizacionDiaria() {
                     cambioDiario.precipitaciones = precipitacionesResult.rows[0].precipitaciones;
                 }
 
+                // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
+                const { rows: prevAuRows } = await client.query(
+                    'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                    [lote.id, hoy.toISOString().split('T')[0]]
+                );
+                const aguaUtilAnterior = prevAuRows.length > 0 ? parseFloat(prevAuRows[0].agua_util_diaria) || 0 : 0;
+
                 // Actualizar lluvia efectiva y riego efectivo antes de otros cálculos
-                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote);
+                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote, aguaUtilAnterior);
 
                 // Actualizar crecimiento radicular
                 cambioDiario = await actualizarCrecimientoRadicular(client, lote, diasDesdeSiembra, cambioDiario);
@@ -78,7 +85,7 @@ async function actualizacionDiaria() {
                 cambioDiario = await actualizarCapacidadExtraccion(client, lote, cambioDiario);
 
                 // Actualizar lluvia eficiente (segunda vez, con valores actualizados)
-                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote);
+                cambioDiario = actualizarLluviaEficiente(cambioDiario, lote, aguaUtilAnterior);
 
                 // Actualizar agua útil diaria
                 cambioDiario = await actualizarAguaUtilDiaria(client, lote, cambioDiario);
@@ -430,16 +437,16 @@ async function actualizarCapacidadExtraccion(client, lote, cambioDiario) {
     return cambioDiario;
 }
 
-function actualizarLluviaEficiente(cambioDiario, lote) {
+function actualizarLluviaEficiente(cambioDiario, lote, aguaUtilActual = 0) {
     const precipitaciones = sanitizeNumeric(cambioDiario.precipitaciones);
     const riego = sanitizeNumeric(cambioDiario.riego_cantidad);
 
     cambioDiario.lluvia_efectiva = (precipitaciones && precipitaciones > 0)
-        ? calcularAbsorcionEfectiva(precipitaciones, lote)
+        ? calcularAbsorcionEfectiva(precipitaciones, lote, aguaUtilActual)
         : 0;
 
     cambioDiario.riego_efectivo = (riego && riego > 0)
-        ? calcularAbsorcionEfectiva(riego, lote)
+        ? calcularAbsorcionEfectiva(riego, lote, aguaUtilActual)
         : 0;
 
     return cambioDiario;

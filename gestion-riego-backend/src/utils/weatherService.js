@@ -35,7 +35,7 @@ class WeatherService {
                      // Obtener lotes activos del campo (incluye parámetros CN)
                     const lotesResult = await client.query(`
                         SELECT l.id, l.nombre_lote, l.cultivo_id, l.fecha_siembra,
-                               l.cn_soil, l.cn_man, l.tita_sup, l.tita_sup_pmp, l.tita_sup_cc
+                               l.cn_soil, l.cn_man, l.au_pmp, l.tita_sup_pmp, l.tita_sup_cc
                         FROM lotes l
                         WHERE l.campo_id = $1 AND l.activo = true
                     `, [campo.id]);
@@ -181,9 +181,14 @@ class WeatherService {
             const hoy = new Date();
             const fechaSiembra = new Date(lote.fecha_siembra);
             const diasBaseDesdeSiembra = Math.floor((hoy - fechaSiembra) / (1000 * 60 * 60 * 24));
-            
-            //console.log(`Lote ${lote.nombre_lote}: Fecha siembra ${fechaSiembra.toISOString().split('T')[0]}, días base desde siembra: ${diasBaseDesdeSiembra}`);
-    
+
+            // Obtener último agua útil conocida para usar en cálculo CN del pronóstico
+            const { rows: lastAuRows } = await client.query(
+                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 ORDER BY fecha_cambio DESC LIMIT 1',
+                [lote.id]
+            );
+            const aguaUtilPronostico = lastAuRows.length > 0 ? parseFloat(lastAuRows[0].agua_util_diaria) || 0 : 0;
+
             for (let i = 0; i < pronostico.length; i++) {
                 const dia = pronostico[i];
 
@@ -226,7 +231,7 @@ class WeatherService {
                 const etc = eto * kc;
                 //console.log(`Pronóstico - Día ${i+1}, fecha ${dia.fecha.toISOString().split('T')[0]}: ETo=${eto.toFixed(2)}, KC=${kc.toFixed(3)}, ETC=${etc.toFixed(2)}`);
     
-                const lluviaEfectiva = calcularAbsorcionEfectiva(parseFloat(dia.precipitaciones || 0), lote);
+                const lluviaEfectiva = calcularAbsorcionEfectiva(parseFloat(dia.precipitaciones || 0), lote, aguaUtilPronostico);
     
                 await client.query(`
                     INSERT INTO pronostico 

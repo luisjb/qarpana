@@ -20,7 +20,7 @@ router.post('/', verifyToken, async (req, res) => {
         capacidad_extraccion,
         cn_soil,
         cn_man,
-        tita_sup,
+        au_pmp,
         tita_sup_pmp,
         tita_sup_cc,
         grupo_hidrologico,
@@ -34,12 +34,12 @@ router.post('/', verifyToken, async (req, res) => {
         const result = await pool.query(
             `INSERT INTO lotes (campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
              porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion,
-             cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc,
+             cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc,
              grupo_hidrologico, tipo_grano, cobertura_suelo, calidad_cobertura, practica_manejo)
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22) RETURNING id`,
             [campo_id, nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
              porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, capacidad_extraccion,
-             cn_soil || null, cn_man || null, tita_sup || null, tita_sup_pmp || null, tita_sup_cc || null,
+             cn_soil || null, cn_man || null, au_pmp || null, tita_sup_pmp || null, tita_sup_cc || null,
              grupo_hidrologico || null, tipo_grano || null, cobertura_suelo || null, calidad_cobertura || null, practica_manejo || null]
         );
 
@@ -87,7 +87,7 @@ router.get('/campo/:campoId', verifyToken, async (req, res) => {
                 l.capacidad_extraccion,
                 l.cn_soil,
                 l.cn_man,
-                l.tita_sup,
+                l.au_pmp,
                 l.tita_sup_pmp,
                 l.tita_sup_cc,
                 l.grupo_hidrologico,
@@ -126,7 +126,7 @@ router.put('/:loteId', verifyToken, async (req, res) => {
     const { loteId } = req.params;
     const { nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña, porcentaje_agua_util_umbral,
             agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion,
-            cn_soil, cn_man, tita_sup, tita_sup_pmp, tita_sup_cc,
+            cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc,
             grupo_hidrologico, tipo_grano, cobertura_suelo, calidad_cobertura, practica_manejo } = req.body;
 
     try {
@@ -147,12 +147,12 @@ router.put('/:loteId', verifyToken, async (req, res) => {
              activo = $6, campaña = $7, porcentaje_agua_util_umbral = $8, agua_util_total = $9,
              capacidad_almacenamiento_2m = $10, utilizar_un_metro = COALESCE($11, utilizar_un_metro),
              capacidad_extraccion = $12,
-             cn_soil = $13, cn_man = $14, tita_sup = $15, tita_sup_pmp = $16, tita_sup_cc = $17,
+             cn_soil = $13, cn_man = $14, au_pmp = $15, tita_sup_pmp = $16, tita_sup_cc = $17,
              grupo_hidrologico = $18, tipo_grano = $19, cobertura_suelo = $20, calidad_cobertura = $21, practica_manejo = $22
              WHERE id = $23 RETURNING *`,
             [nombre_lote, cultivo_id, especie, variedad, fecha_siembra, activo, campaña,
              porcentaje_agua_util_umbral, agua_util_total, capacidad_almacenamiento_2m, utilizar_un_metro, capacidad_extraccion,
-             cn_soil || null, cn_man || null, tita_sup || null, tita_sup_pmp || null, tita_sup_cc || null,
+             cn_soil || null, cn_man || null, au_pmp || null, tita_sup_pmp || null, tita_sup_cc || null,
              grupo_hidrologico || null, tipo_grano || null, cobertura_suelo || null, calidad_cobertura || null, practica_manejo || null,
              loteId]
         );
