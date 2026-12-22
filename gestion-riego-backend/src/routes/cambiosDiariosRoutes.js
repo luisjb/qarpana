@@ -587,6 +587,77 @@ router.post('/evapotranspiracion-masiva', verifyToken, async (req, res) => {
     }
 });
 
+// Recalcular lluvia_efectiva, riego_efectivo y agua_util_diaria de un lote en cadena cronológica
+router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
+    const client = await pool.connect();
+    try {
+        await client.query('BEGIN');
+        const { loteId } = req.params;
+
+        // Obtener parámetros CN del lote
+        const { rows: [lote] } = await client.query(
+            'SELECT cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1',
+            [loteId]
+        );
+        if (!lote) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Lote no encontrado' });
+        }
+
+        // Registros en orden cronológico
+        const { rows: registros } = await client.query(
+            `SELECT id, fecha_cambio, precipitaciones, riego_cantidad,
+                    lluvia_efectiva, riego_efectivo, agua_util_diaria
+             FROM cambios_diarios WHERE lote_id = $1 ORDER BY fecha_cambio ASC`,
+            [loteId]
+        );
+
+        let aguaUtilPrev = null;
+        let updated = 0;
+
+        for (const reg of registros) {
+            // Si es el primer registro, obtener el valor previo de la DB (registro anterior al primero)
+            if (aguaUtilPrev === null) {
+                const { rows: prevRows } = await client.query(
+                    'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                    [loteId, reg.fecha_cambio]
+                );
+                aguaUtilPrev = prevRows.length > 0 ? parseFloat(prevRows[0].agua_util_diaria) || 0 : 0;
+            }
+
+            const pp = parseFloat(reg.precipitaciones) || 0;
+            const riego = parseFloat(reg.riego_cantidad) || 0;
+            const oldLluviaEf = parseFloat(reg.lluvia_efectiva) || 0;
+            const oldRiegoEf = parseFloat(reg.riego_efectivo) || 0;
+            const oldAguaUtil = parseFloat(reg.agua_util_diaria) || 0;
+
+            const newLluviaEf = calcularAbsorcionEfectiva(pp, lote, aguaUtilPrev);
+            const newRiegoEf = calcularAbsorcionEfectiva(riego, lote, aguaUtilPrev);
+
+            // Ajusta agua_util por el delta (mantiene kc/etc/estrato ya calculados)
+            const delta = (newLluviaEf - oldLluviaEf) + (newRiegoEf - oldRiegoEf);
+            const newAguaUtil = parseFloat((oldAguaUtil + delta).toFixed(2));
+
+            await client.query(
+                'UPDATE cambios_diarios SET lluvia_efectiva = $1, riego_efectivo = $2, agua_util_diaria = $3 WHERE id = $4',
+                [newLluviaEf, newRiegoEf, newAguaUtil, reg.id]
+            );
+
+            aguaUtilPrev = newAguaUtil;
+            updated++;
+        }
+
+        await client.query('COMMIT');
+        res.json({ message: `Recálculo completado. ${updated} registros actualizados.`, updated });
+    } catch (err) {
+        await client.query('ROLLBACK');
+        console.error('Error en recálculo de lote:', err);
+        res.status(500).json({ error: 'Error del servidor', details: err.message });
+    } finally {
+        client.release();
+    }
+});
+
 router.post('/temperatura-masiva', verifyToken, async (req, res) => {
     const client = await pool.connect();
     try {

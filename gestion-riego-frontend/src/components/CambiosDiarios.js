@@ -47,6 +47,8 @@ function CambiosDiarios() {
     
     const [currentCambio, setCurrentCambio] = useState(initialCambioState);
     const [isAdmin, setIsAdmin] = useState(false);
+    const [recalculando, setRecalculando] = useState(false);
+    const [recalcularMsg, setRecalcularMsg] = useState('');
 
     useEffect(() => {
         fetchCampos();
@@ -62,6 +64,21 @@ function CambiosDiarios() {
     const checkAdminStatus = () => {
         const userRole = localStorage.getItem('role');
         setIsAdmin(userRole && userRole.toLowerCase() === 'admin');
+    };
+
+    const handleRecalcularLote = async () => {
+        if (!selectedLote) return;
+        setRecalculando(true);
+        setRecalcularMsg('');
+        try {
+            const response = await axios.post(`/cambios-diarios/recalcular-lote/${selectedLote}`);
+            setRecalcularMsg(response.data.message || 'Recálculo completado.');
+            fetchCambiosDiarios(selectedLote);
+        } catch (error) {
+            setRecalcularMsg('Error al recalcular: ' + (error.response?.data?.error || error.message));
+        } finally {
+            setRecalculando(false);
+        }
     };
 
     const fetchCampos = async () => {
@@ -464,6 +481,22 @@ function CambiosDiarios() {
                 >
                     Carga Masiva Temperatura
                 </Button>
+            )}
+            {isAdmin && (
+                <Button
+                    variant="contained"
+                    color="warning"
+                    onClick={handleRecalcularLote}
+                    disabled={!selectedLote || recalculando}
+                    style={{ marginTop: '20px', marginLeft: '10px' }}
+                >
+                    {recalculando ? 'Recalculando...' : 'Recalcular Balance'}
+                </Button>
+            )}
+            {recalcularMsg && (
+                <Typography variant="body2" style={{ marginTop: '8px', color: recalcularMsg.startsWith('Error') ? 'red' : 'green' }}>
+                    {recalcularMsg}
+                </Typography>
             )}
             <TableContainer component={Paper} style={{ marginTop: '20px' }}>
                 <Table size="small">
