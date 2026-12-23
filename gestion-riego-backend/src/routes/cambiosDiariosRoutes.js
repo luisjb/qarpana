@@ -642,24 +642,26 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             [loteId]
         );
 
-        // Todos los estratos iniciales ordenados (igual que la simulación)
-        const { rows: estratosRows } = await client.query(
-            'SELECT valor FROM agua_util_inicial WHERE lote_id = $1 ORDER BY estratos ASC',
-            [loteId]
-        );
-        const valoresEstratos = estratosRows.map(r => parseFloat(r.valor) || 0);
-        const auInicial1 = valoresEstratos[0] || 0;
-
-        // capacidad_extraccion del LOTE (porcentaje, igual que usa la simulación)
+        // Lote con todos los parámetros que usa la simulación
         const { rows: [loteExtra] } = await client.query(
-            'SELECT capacidad_extraccion FROM lotes WHERE id = $1',
+            `SELECT l.capacidad_extraccion, l.utilizar_un_metro, l.agua_util_total, l.capacidad_almacenamiento_2m,
+                    c.indice_crecimiento_radicular,
+                    (SELECT array_agg(valor ORDER BY estratos) FROM agua_util_inicial WHERE lote_id = l.id) as valores_estratos
+             FROM lotes l JOIN cultivos c ON c.id = l.cultivo_id WHERE l.id = $1`,
             [loteId]
         );
         const capExtraccionPct = parseFloat(loteExtra?.capacidad_extraccion) || 0;
+        const indCrecimiento = parseFloat(loteExtra?.indice_crecimiento_radicular) || 0;  // tasa (cm/día) del cultivo
+        const valoresEstratos = (loteExtra?.valores_estratos || []).map(v => parseFloat(v) || 0);
+        const numEstratos = loteExtra?.utilizar_un_metro
+            ? Math.min(valoresEstratos.length, 5)
+            : valoresEstratos.length;
+        const auInicial1 = valoresEstratos[0] || 0;
 
-        let aguaUtilPrev = null;  // null = primer registro
+        let aguaUtilPrev = null;
         let estratoAnterior = 0;
         let updated = 0;
+        const DIAS_SIN_CRECIMIENTO = 6;
 
         for (let index = 0; index < registros.length; index++) {
             const reg = registros[index];
@@ -667,36 +669,31 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             const riego = parseFloat(reg.riego_cantidad) || 0;
             const etcDia = parseFloat(reg.etc) || 0;
             const correccion = parseFloat(reg.correccion_agua) || 0;
-            const crecimientoRadicular = parseFloat(reg.crecimiento_radicular) || 0;
             const dia = parseInt(reg.dias) || 0;
-
-            // Profundidad y estratos disponibles (igual que simulación)
-            const DIAS_SIN_CRECIMIENTO = 6;
-            const diasEfectivos = dia <= DIAS_SIN_CRECIMIENTO ? 0 : dia - DIAS_SIN_CRECIMIENTO;
-            const profundidadRaices = Math.min(diasEfectivos * crecimientoRadicular, valoresEstratos.length * 20);
-            const estratosDisponibles = Math.max(1, Math.min(Math.floor(profundidadRaices / 20) + 1, valoresEstratos.length));
-            const estratosDisponiblesFinales = Math.max(estratosDisponibles, estratoAnterior || 1);
-
             const esPrimerDia = index === 0 || dia === 1;
 
-            // Recalcular lluvia/riego efectivo usando el agua útil del día anterior
+            // Profundidad y estratos: usa indice del CULTIVO (igual que simulación)
+            const diasEfectivos = dia <= DIAS_SIN_CRECIMIENTO ? 0 : dia - DIAS_SIN_CRECIMIENTO;
+            const profundidadRaices = Math.min(diasEfectivos * indCrecimiento, numEstratos * 20);
+            const estratosDisponibles = Math.max(1, Math.min(Math.floor(profundidadRaices / 20) + 1, numEstratos));
+            const estratosDisponiblesFinales = Math.max(estratosDisponibles, estratoAnterior || 1);
+
+            // Recalcular lluvia/riego efectivo con CN y agua útil anterior
             const auPrevForCN = aguaUtilPrev === null ? 0 : aguaUtilPrev;
             const newLluviaEf = calcularAbsorcionEfectiva(pp, lote, auPrevForCN);
             const newRiegoEf = calcularAbsorcionEfectiva(riego, lote, auPrevForCN);
             const gananciaAgua = newLluviaEf + newRiegoEf + correccion;
 
-            // Capacidad de extracción y ETR — idéntico a simulación
+            // ETR: igual que simulación (usa capacidad_extraccion del lote como porcentaje)
             const auPrevVal = (!aguaUtilPrev || aguaUtilPrev <= 0) ? (auInicial1 * 0.1) : aguaUtilPrev;
             const capacidadExtraccion = Math.max(0.8, (auPrevVal * capExtraccionPct) / 100);
             const etr = Math.min(etcDia, capacidadExtraccion);
 
             let newAguaUtil;
             if (esPrimerDia) {
-                // Primer día: igual que simulación — arranca desde valoresEstratos[0]
                 newAguaUtil = Math.max(0, parseFloat((auInicial1 - etr + gananciaAgua).toFixed(2)));
             } else {
                 let base = aguaUtilPrev;
-                // Sumar estratos nuevos alcanzados
                 if (estratosDisponiblesFinales > (estratoAnterior || 1)) {
                     for (let i = (estratoAnterior || 1); i < estratosDisponiblesFinales; i++) {
                         if (i < valoresEstratos.length) base += valoresEstratos[i];
