@@ -249,9 +249,18 @@ router.post('/', verifyToken, async (req, res) => {
             riego_efectivo = 0;
         }
 
-        // Calcular agua_util_diaria acumulada para que el día siguiente pueda usarla en tita_sup
+        // Calcular agua_util_diaria usando la misma fórmula que actualizarAguaUtilDiaria
+        // perdida = min(capacidad_extraccion, etc) — no etc directamente
+        const { rows: cultivoRowsPost } = await client.query(
+            `SELECT c.indice_capacidad_extraccion
+             FROM cultivos c JOIN lotes l ON l.cultivo_id = c.id WHERE l.id = $1`,
+            [lote_id]
+        );
+        const indiceCapacidadExtraccionPost = parseFloat(cultivoRowsPost[0]?.indice_capacidad_extraccion) || 0;
+        const capacidadExtraccionPost = indiceCapacidadExtraccionPost * aguaUtilAnterior;
+        const perdidaPost = Math.min(capacidadExtraccionPost, etc || 0);
         const agua_util_diaria = Math.max(0, parseFloat(
-            (aguaUtilAnterior + lluvia_efectiva + riego_efectivo - (etc || 0) + safeCorreccion).toFixed(2)
+            (aguaUtilAnterior + lluvia_efectiva + riego_efectivo - perdidaPost + safeCorreccion).toFixed(2)
         ));
 
         // Insertar en la base de datos con valores validados
@@ -432,8 +441,16 @@ router.put('/:id', verifyToken, async (req, res) => {
             riego_efectivo = 0;
         }
 
+        const { rows: cultivoRowsPut } = await client.query(
+            `SELECT c.indice_capacidad_extraccion
+             FROM cultivos c JOIN lotes l ON l.cultivo_id = c.id WHERE l.id = $1`,
+            [cambioActual.lote_id]
+        );
+        const indiceCapacidadExtraccionPut = parseFloat(cultivoRowsPut[0]?.indice_capacidad_extraccion) || 0;
+        const capacidadExtraccionPut = indiceCapacidadExtraccionPut * aguaUtilAnteriorPut;
+        const perdidaPut = Math.min(capacidadExtraccionPut, etc || 0);
         const agua_util_diaria_put = Math.max(0, parseFloat(
-            (aguaUtilAnteriorPut + lluvia_efectiva + riego_efectivo - (etc || 0) + safeCorreccion).toFixed(2)
+            (aguaUtilAnteriorPut + lluvia_efectiva + riego_efectivo - perdidaPut + safeCorreccion).toFixed(2)
         ));
 
         const { rows } = await client.query(
@@ -616,16 +633,32 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             return res.status(404).json({ error: 'Lote no encontrado' });
         }
 
-        // Registros en orden cronológico con todos los campos necesarios para el balance
+        // Registros en orden cronológico con todos los campos del balance
         const { rows: registros } = await client.query(
             `SELECT id, fecha_cambio, precipitaciones, riego_cantidad,
                     lluvia_efectiva, riego_efectivo, agua_util_diaria,
-                    etc, correccion_agua
+                    etc, correccion_agua, crecimiento_radicular, estrato_alcanzado
              FROM cambios_diarios WHERE lote_id = $1 ORDER BY fecha_cambio ASC`,
             [loteId]
         );
 
-        let aguaUtilPrev = 0;
+        // Agua útil inicial (igual que actualizarAguaUtilDiaria: desde agua_util_inicial tabla)
+        const { rows: auInicialRows } = await client.query(
+            'SELECT valor FROM agua_util_inicial WHERE lote_id = $1 AND estratos = 1',
+            [loteId]
+        );
+        const auInicial1 = auInicialRows.length > 0 ? parseFloat(auInicialRows[0].valor) || 0 : 0;
+
+        // Índice de capacidad de extracción del cultivo
+        const { rows: cultivoRows } = await client.query(
+            `SELECT c.indice_capacidad_extraccion
+             FROM cultivos c JOIN lotes l ON l.cultivo_id = c.id WHERE l.id = $1`,
+            [loteId]
+        );
+        const indiceCapacidadExtraccion = parseFloat(cultivoRows[0]?.indice_capacidad_extraccion) || 0;
+
+        let aguaUtilPrev = auInicial1;  // Condición inicial igual que el gráfico
+        let ultimoEstrato = 0;
         let updated = 0;
 
         for (const reg of registros) {
@@ -633,13 +666,28 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             const riego = parseFloat(reg.riego_cantidad) || 0;
             const etc = parseFloat(reg.etc) || 0;
             const correccion = parseFloat(reg.correccion_agua) || 0;
+            const crecimientoRadicular = parseFloat(reg.crecimiento_radicular) || 0;
+            const estratoActual = Math.floor(crecimientoRadicular / 20) + 1;
 
+            // Sumar agua del nuevo estrato si avanzó (igual que actualizarAguaUtilDiaria)
+            if (estratoActual > ultimoEstrato && ultimoEstrato > 0) {
+                const { rows: auEstratoRows } = await client.query(
+                    'SELECT valor FROM agua_util_inicial WHERE lote_id = $1 AND estratos = $2',
+                    [loteId, estratoActual]
+                );
+                aguaUtilPrev += parseFloat(auEstratoRows[0]?.valor) || 0;
+            }
+            ultimoEstrato = estratoActual;
+
+            // Recalcular lluvia/riego efectivo con agua útil anterior como tita_sup input
             const newLluviaEf = calcularAbsorcionEfectiva(pp, lote, aguaUtilPrev);
             const newRiegoEf = calcularAbsorcionEfectiva(riego, lote, aguaUtilPrev);
 
-            // Reconstruir balance completo: igual a como lo hace el frontend en el gráfico
+            // Balance: igual a actualizarAguaUtilDiaria
+            const capacidadExtraccion = indiceCapacidadExtraccion * aguaUtilPrev;
+            const perdidaAgua = Math.min(capacidadExtraccion, etc);
             const newAguaUtil = Math.max(0, parseFloat(
-                (aguaUtilPrev + newLluviaEf + newRiegoEf - etc + correccion).toFixed(2)
+                (aguaUtilPrev - perdidaAgua + newLluviaEf + newRiegoEf + correccion).toFixed(2)
             ));
 
             await client.query(
