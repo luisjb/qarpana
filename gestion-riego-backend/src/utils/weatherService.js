@@ -182,12 +182,12 @@ class WeatherService {
             const fechaSiembra = new Date(lote.fecha_siembra);
             const diasBaseDesdeSiembra = Math.floor((hoy - fechaSiembra) / (1000 * 60 * 60 * 24));
 
-            // Obtener último agua útil conocida para usar en cálculo CN del pronóstico
+            // Obtener agua_util_1m (primer metro) del último registro para CN del pronóstico
             const { rows: lastAuRows } = await client.query(
-                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 ORDER BY fecha_cambio DESC LIMIT 1',
+                'SELECT agua_util_1m FROM cambios_diarios WHERE lote_id = $1 ORDER BY fecha_cambio DESC LIMIT 1',
                 [lote.id]
             );
-            const aguaUtilPronostico = lastAuRows.length > 0 ? parseFloat(lastAuRows[0].agua_util_diaria) || 0 : 0;
+            const aguaUtilPronostico = lastAuRows.length > 0 ? parseFloat(lastAuRows[0].agua_util_1m) || 0 : 0;
 
             for (let i = 0; i < pronostico.length; i++) {
                 const dia = pronostico[i];

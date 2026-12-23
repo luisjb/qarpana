@@ -137,9 +137,9 @@ router.post('/', verifyToken, async (req, res) => {
             return res.status(400).json({ error: 'La temperatura mínima no puede ser mayor que la máxima' });
         }
 
-        // Obtener fecha de siembra y datos del lote (incluye parámetros CN)
+        // Obtener fecha de siembra y datos del lote (incluye parámetros CN y capacidad_extraccion)
         const { rows } = await client.query(
-            'SELECT fecha_siembra, cultivo_id, cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc FROM lotes WHERE id = $1 AND activo = true',
+            'SELECT fecha_siembra, cultivo_id, cn_soil, cn_man, au_pmp, tita_sup_pmp, tita_sup_cc, capacidad_extraccion FROM lotes WHERE id = $1 AND activo = true',
             [lote_id]
         );
 
@@ -210,7 +210,7 @@ router.post('/', verifyToken, async (req, res) => {
         }
 
         // Calcular KC y ETC de forma segura
-        let kc, etc, lluvia_efectiva, riego_efectivo, aguaUtilAnterior = 0;
+        let kc, etc, lluvia_efectiva, riego_efectivo, aguaUtilAnterior = 0, aguaUtil1mAnteriorPost = 0;
         try {
             // Usar función unificada para calcular KC
             kc = await calcularKCUnificado(client, lote_id, diasDesdeSiembra);
@@ -228,15 +228,17 @@ router.post('/', verifyToken, async (req, res) => {
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
 
-            // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
-            const { rows: prevAuRows } = await client.query(
-                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+            // Obtener agua_util_1m del día anterior para calcular tita_sup dinámicamente (CN)
+            const { rows: prevAu1mRowsPost } = await client.query(
+                'SELECT agua_util_1m, agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
                 [lote_id, fecha_cambio]
             );
-            aguaUtilAnterior = prevAuRows.length > 0 ? parseFloat(prevAuRows[0].agua_util_diaria) || 0 : 0;
+            aguaUtil1mAnteriorPost = prevAu1mRowsPost.length > 0 ? parseFloat(prevAu1mRowsPost[0].agua_util_1m) || 0 : 0;
+            aguaUtilAnterior = prevAu1mRowsPost.length > 0 ? parseFloat(prevAu1mRowsPost[0].agua_util_diaria) || 0 : 0;
 
-            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, loteInfo, aguaUtilAnterior);
-            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, loteInfo, aguaUtilAnterior);
+            // Usar agua_util_1m del día anterior para CN (tita_sup del horizonte superficial)
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, loteInfo, aguaUtil1mAnteriorPost);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, loteInfo, aguaUtil1mAnteriorPost);
 
             if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
             if (isNaN(riego_efectivo)) riego_efectivo = 0;
@@ -249,8 +251,7 @@ router.post('/', verifyToken, async (req, res) => {
             riego_efectivo = 0;
         }
 
-        // Calcular agua_util_diaria usando la misma fórmula que actualizarAguaUtilDiaria
-        // perdida = min(capacidad_extraccion, etc) — no etc directamente
+        // Calcular agua_util_diaria (balance zona radicular)
         const { rows: cultivoRowsPost } = await client.query(
             `SELECT c.indice_capacidad_extraccion
              FROM cultivos c JOIN lotes l ON l.cultivo_id = c.id WHERE l.id = $1`,
@@ -263,14 +264,30 @@ router.post('/', verifyToken, async (req, res) => {
             (aguaUtilAnterior + lluvia_efectiva + riego_efectivo - perdidaPost + safeCorreccion).toFixed(2)
         ));
 
+        // Calcular agua_util_1m (balance primer metro, igual que simulación)
+        const { rows: auInicialRowsPost } = await client.query(
+            'SELECT COALESCE(SUM(valor), 0) as au1m FROM agua_util_inicial WHERE lote_id = $1 AND estratos <= 5',
+            [lote_id]
+        );
+        const auInicial1mPost = parseFloat(auInicialRowsPost[0]?.au1m) || 0;
+        const capExtraccionPctPost = parseFloat(loteInfo.capacidad_extraccion) || 0;
+        const esPrimerDiaPost = diasDesdeSiembra === 1 || aguaUtil1mAnteriorPost === 0;
+        const au1mPrevPost = aguaUtil1mAnteriorPost <= 0 ? auInicial1mPost * 0.1 : aguaUtil1mAnteriorPost;
+        const capExt1mPost = Math.max(0.8, au1mPrevPost * capExtraccionPctPost / 100);
+        const etr1mPost = Math.min(etc || 0, capExt1mPost);
+        const gananciaAguaPost = lluvia_efectiva + riego_efectivo + safeCorreccion;
+        const agua_util_1m = Math.max(0, parseFloat(
+            ((esPrimerDiaPost ? auInicial1mPost : aguaUtil1mAnteriorPost) - etr1mPost + gananciaAguaPost).toFixed(2)
+        ));
+
         // Insertar en la base de datos con valores validados
         const insertResult = await client.query(
             `INSERT INTO cambios_diarios
             (lote_id, fecha_cambio, riego_cantidad, riego_fecha_inicio,
              precipitaciones, humedad, temperatura, evapotranspiracion,
              lluvia_efectiva, etc, kc, dias, correccion_agua,
-             temp_max, temp_min, grados_dias, riego_efectivo, agua_util_diaria)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+             temp_max, temp_min, grados_dias, riego_efectivo, agua_util_diaria, agua_util_1m)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
             RETURNING *`,
             [
                 lote_id,
@@ -290,7 +307,8 @@ router.post('/', verifyToken, async (req, res) => {
                 safeTempMin,
                 await calcularGradosDias(client, lote_id, safeTempMax, safeTempMin),
                 riego_efectivo,
-                agua_util_diaria
+                agua_util_diaria,
+                agua_util_1m
             ]
         );
 
@@ -345,10 +363,10 @@ router.put('/:id', verifyToken, async (req, res) => {
         const safeTemperatura = parseFloat(temperatura) || 0;
         const safeEvapotranspiracion = parseFloat(evapotranspiracion) || 0;
 
-        // Obtener el lote_id del cambio diario actual (incluye parámetros CN)
+        // Obtener el lote_id del cambio diario actual (incluye parámetros CN y capacidad_extraccion)
         const { rows: [cambioActual] } = await client.query(
-            `SELECT cd.lote_id, cd.fecha_cambio, cd.correccion_agua, cd.temp_max, cd.temp_min,
-                    l.fecha_siembra, l.cn_soil, l.cn_man, l.au_pmp, l.tita_sup_pmp, l.tita_sup_cc
+            `SELECT cd.lote_id, cd.fecha_cambio, cd.correccion_agua, cd.temp_max, cd.temp_min, cd.dias,
+                    l.fecha_siembra, l.cn_soil, l.cn_man, l.au_pmp, l.tita_sup_pmp, l.tita_sup_cc, l.capacidad_extraccion
              FROM cambios_diarios cd JOIN lotes l ON cd.lote_id = l.id WHERE cd.id = $1`,
             [id]
         );
@@ -402,7 +420,7 @@ router.put('/:id', verifyToken, async (req, res) => {
         }
         
         // Calcular KC y ETC de forma segura
-        let kc, etc, lluvia_efectiva, riego_efectivo, aguaUtilAnteriorPut = 0;
+        let kc, etc, lluvia_efectiva, riego_efectivo, aguaUtilAnteriorPut = 0, aguaUtil1mAnteriorPut = 0;
         try {
             // Usar función unificada para calcular KC
             kc = await calcularKCUnificado(client, cambioActual.lote_id, diasDesdeSiembra);
@@ -420,15 +438,17 @@ router.put('/:id', verifyToken, async (req, res) => {
             // Calcular ETC usando la función helper consistente
             etc = calcularETC(safeEvapotranspiracion, kc);
 
-            // Obtener agua útil del día anterior para calcular tita_sup dinámicamente
+            // Obtener agua_util_1m del día anterior para CN (tita_sup)
             const { rows: prevAuRowsPut } = await client.query(
-                'SELECT agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
+                'SELECT agua_util_1m, agua_util_diaria FROM cambios_diarios WHERE lote_id = $1 AND fecha_cambio < $2 ORDER BY fecha_cambio DESC LIMIT 1',
                 [cambioActual.lote_id, cambioActual.fecha_cambio]
             );
+            aguaUtil1mAnteriorPut = prevAuRowsPut.length > 0 ? parseFloat(prevAuRowsPut[0].agua_util_1m) || 0 : 0;
             aguaUtilAnteriorPut = prevAuRowsPut.length > 0 ? parseFloat(prevAuRowsPut[0].agua_util_diaria) || 0 : 0;
 
-            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, cambioActual, aguaUtilAnteriorPut);
-            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, cambioActual, aguaUtilAnteriorPut);
+            // Usar agua_util_1m del día anterior para CN
+            lluvia_efectiva = calcularAbsorcionEfectiva(safePrecipitaciones, cambioActual, aguaUtil1mAnteriorPut);
+            riego_efectivo = calcularAbsorcionEfectiva(safeRiego, cambioActual, aguaUtil1mAnteriorPut);
 
             if (isNaN(lluvia_efectiva)) lluvia_efectiva = 0;
             if (isNaN(riego_efectivo)) riego_efectivo = 0;
@@ -453,6 +473,22 @@ router.put('/:id', verifyToken, async (req, res) => {
             (aguaUtilAnteriorPut + lluvia_efectiva + riego_efectivo - perdidaPut + safeCorreccion).toFixed(2)
         ));
 
+        // Calcular agua_util_1m (balance primer metro)
+        const { rows: auInicialRowsPut } = await client.query(
+            'SELECT COALESCE(SUM(valor), 0) as au1m FROM agua_util_inicial WHERE lote_id = $1 AND estratos <= 5',
+            [cambioActual.lote_id]
+        );
+        const auInicial1mPut = parseFloat(auInicialRowsPut[0]?.au1m) || 0;
+        const capExtraccionPctPut = parseFloat(cambioActual.capacidad_extraccion) || 0;
+        const esPrimerDiaPut = cambioActual.dias === 1 || aguaUtil1mAnteriorPut === 0;
+        const au1mPrevPut = aguaUtil1mAnteriorPut <= 0 ? auInicial1mPut * 0.1 : aguaUtil1mAnteriorPut;
+        const capExt1mPut = Math.max(0.8, au1mPrevPut * capExtraccionPctPut / 100);
+        const etr1mPut = Math.min(etc || 0, capExt1mPut);
+        const gananciaAguaPut = lluvia_efectiva + riego_efectivo + safeCorreccion;
+        const agua_util_1m_put = Math.max(0, parseFloat(
+            ((esPrimerDiaPut ? auInicial1mPut : aguaUtil1mAnteriorPut) - etr1mPut + gananciaAguaPut).toFixed(2)
+        ));
+
         const { rows } = await client.query(
             `UPDATE cambios_diarios SET
             riego_cantidad = $1,
@@ -469,8 +505,9 @@ router.put('/:id', verifyToken, async (req, res) => {
             temp_min = $12,
             grados_dias = $13,
             riego_efectivo = $14,
-            agua_util_diaria = $15
-            WHERE id = $16
+            agua_util_diaria = $15,
+            agua_util_1m = $16
+            WHERE id = $17
             RETURNING *`,
             [
                 safeRiego,
@@ -488,6 +525,7 @@ router.put('/:id', verifyToken, async (req, res) => {
                 gradosDias,
                 riego_efectivo,
                 agua_util_diaria_put,
+                agua_util_1m_put,
                 id
             ]
         );
@@ -657,8 +695,11 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             ? Math.min(valoresEstratos.length, 5)
             : valoresEstratos.length;
         const auInicial1 = valoresEstratos[0] || 0;
+        // agua útil inicial al primer metro (primeros 5 estratos de 20cm cada uno)
+        const auInicial1m = valoresEstratos.slice(0, 5).reduce((a, b) => a + b, 0);
 
         let aguaUtilPrev = null;
+        let aguaUtil1mPrev = null;   // balance independiente del primer metro
         let estratoAnterior = 0;
         let updated = 0;
         const DIAS_SIN_CRECIMIENTO = 6;
@@ -678,13 +719,13 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
             const estratosDisponibles = Math.max(1, Math.min(Math.floor(profundidadRaices / 20) + 1, numEstratos));
             const estratosDisponiblesFinales = Math.max(estratosDisponibles, estratoAnterior || 1);
 
-            // Recalcular lluvia/riego efectivo con CN y agua útil anterior
-            const auPrevForCN = aguaUtilPrev === null ? 0 : aguaUtilPrev;
-            const newLluviaEf = calcularAbsorcionEfectiva(pp, lote, auPrevForCN);
-            const newRiegoEf = calcularAbsorcionEfectiva(riego, lote, auPrevForCN);
+            // Recalcular lluvia/riego efectivo con CN usando agua_util_1m del día anterior (tita_sup superficial)
+            const au1mForCN = aguaUtil1mPrev === null ? 0 : aguaUtil1mPrev;
+            const newLluviaEf = calcularAbsorcionEfectiva(pp, lote, au1mForCN);
+            const newRiegoEf = calcularAbsorcionEfectiva(riego, lote, au1mForCN);
             const gananciaAgua = newLluviaEf + newRiegoEf + correccion;
 
-            // ETR: igual que simulación (usa capacidad_extraccion del lote como porcentaje)
+            // ETR zona radicular: usa aguaUtilPrev y capExtraccionPct (igual que simulación)
             const auPrevVal = (!aguaUtilPrev || aguaUtilPrev <= 0) ? (auInicial1 * 0.1) : aguaUtilPrev;
             const capacidadExtraccion = Math.max(0.8, (auPrevVal * capExtraccionPct) / 100);
             const etr = Math.min(etcDia, capacidadExtraccion);
@@ -702,12 +743,21 @@ router.post('/recalcular-lote/:loteId', verifyToken, async (req, res) => {
                 newAguaUtil = Math.max(0, parseFloat((base - etr + gananciaAgua).toFixed(2)));
             }
 
+            // Balance del primer metro (independiente, igual que simulación)
+            const au1mPrevValor = (!aguaUtil1mPrev || aguaUtil1mPrev <= 0) ? auInicial1m * 0.1 : aguaUtil1mPrev;
+            const capExt1m = Math.max(0.8, au1mPrevValor * capExtraccionPct / 100);
+            const etr1m = Math.min(etcDia, capExt1m);
+            const newAguaUtil1m = Math.max(0, parseFloat(
+                ((esPrimerDia ? auInicial1m : aguaUtil1mPrev) - etr1m + gananciaAgua).toFixed(2)
+            ));
+
             await client.query(
-                'UPDATE cambios_diarios SET lluvia_efectiva = $1, riego_efectivo = $2, agua_util_diaria = $3 WHERE id = $4',
-                [newLluviaEf, newRiegoEf, newAguaUtil, reg.id]
+                'UPDATE cambios_diarios SET lluvia_efectiva = $1, riego_efectivo = $2, agua_util_diaria = $3, agua_util_1m = $4 WHERE id = $5',
+                [newLluviaEf, newRiegoEf, newAguaUtil, newAguaUtil1m, reg.id]
             );
 
             aguaUtilPrev = newAguaUtil;
+            aguaUtil1mPrev = newAguaUtil1m;
             estratoAnterior = estratosDisponiblesFinales;
             updated++;
         }
