@@ -49,10 +49,15 @@ const calcularAbsorcionEfectiva = (cantidad, loteParams, aguaUtilActual = null) 
     // tita_sup se calcula dinámicamente: (au_pmp + agua_util_actual) / 1000
     if (!isNaN(auPmp) && aguaUtilActual !== null && !isNaN(titaSupPmp) && !isNaN(titaSupCc) && denom > 0) {
         const titaSup = (auPmp + (parseFloat(aguaUtilActual) || 0)) / 1000;
-        // W_REL sin clampeo — puede ser negativo (suelo seco) o >1 (suelo húmedo)
         const W_REL = (titaSup - titaSupPmp) / denom;
-        CN = CN1 + W_REL * (CN3 - CN1);
-        CN = Math.min(100, CN);
+        // Según Excel: W_REL<=0 → CN1, W_REL>=1 → CN3, else interpolación lineal
+        if (W_REL <= 0) {
+            CN = CN1;
+        } else if (W_REL >= 1) {
+            CN = CN3;
+        } else {
+            CN = CN1 + W_REL * (CN3 - CN1);
+        }
     } else {
         CN = CN2;
     }

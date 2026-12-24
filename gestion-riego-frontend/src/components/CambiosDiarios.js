@@ -458,10 +458,18 @@ function CambiosDiarios() {
             if (!isNaN(auPmp) && au1mPrev !== null && denom > 0) {
                 titaSup = (auPmp + au1mPrev) / 1000;
                 wRel = (titaSup - titaSupPmp) / denom;
-                CN = Math.min(100, CN1 + wRel * (CN3 - CN1));
                 lines.push(`θ_sup = (${auPmp}+${au1mPrev.toFixed(1)})/1000 = ${titaSup.toFixed(3)} m³/m³`);
                 lines.push(`W_REL = (${titaSup.toFixed(3)}-${titaSupPmp})/(${titaSupCc}-${titaSupPmp}) = ${wRel.toFixed(3)}`);
-                lines.push(`CN = ${CN1.toFixed(1)} + ${wRel.toFixed(3)}×(${CN3.toFixed(1)}-${CN1.toFixed(1)}) = ${CN.toFixed(2)}`);
+                if (wRel <= 0) {
+                    CN = CN1;
+                    lines.push(`W_REL≤0 → CN = CN1 = ${CN1.toFixed(2)}`);
+                } else if (wRel >= 1) {
+                    CN = CN3;
+                    lines.push(`W_REL≥1 → CN = CN3 = ${CN3.toFixed(2)}`);
+                } else {
+                    CN = CN1 + wRel * (CN3 - CN1);
+                    lines.push(`CN = ${CN1.toFixed(1)} + ${wRel.toFixed(3)}×(${CN3.toFixed(1)}-${CN1.toFixed(1)}) = ${CN.toFixed(2)}`);
+                }
             } else {
                 CN = CN2;
                 lines.push(`CN = CN2 = ${CN2.toFixed(1)} (sin θ_sup dinámico)`);
