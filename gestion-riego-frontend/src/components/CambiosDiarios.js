@@ -435,10 +435,15 @@ function CambiosDiarios() {
         const lines = [];
         lines.push(`Día: ${cambio.dias ?? '-'} | Fecha: ${formatDate(cambio.fecha_cambio)}`);
         lines.push(`PP bruta: ${pp.toFixed(2)} mm | Riego: ${riego.toFixed(2)} mm`);
-        lines.push(`AU 1m día anterior: ${au1mPrev !== null ? au1mPrev.toFixed(2) + ' mm' : 'sin dato'}`);
+        lines.push(`AU 1m día anterior: ${au1mPrev !== null ? au1mPrev.toFixed(2) + ' mm' : 'sin dato (recalcular)'}`);
+        lines.push(`─── Parámetros CN del lote ───`);
+        lines.push(`cn_soil=${loteData?.cn_soil ?? 'NULL'} cn_man=${loteData?.cn_man ?? 'NULL'}`);
+        lines.push(`au_pmp=${loteData?.au_pmp ?? 'NULL'} θ_pmp=${loteData?.tita_sup_pmp ?? 'NULL'} θ_cc=${loteData?.tita_sup_cc ?? 'NULL'}`);
+        lines.push(`─────────────────────────────`);
 
         if (!loteData?.cn_soil || isNaN(cnSoil) || cnSoil <= 0) {
-            lines.push('Método: fórmula antigua (2.43 × PP^0.667)');
+            lines.push('⚠ Método: fórmula antigua (2.43 × PP^0.667)');
+            lines.push('  → Cargar parámetros CN en configuración del lote');
             if (pp > 0) lines.push(`PPEF = ${(2.43 * Math.pow(pp, 0.667)).toFixed(2)} mm`);
         } else {
             const CN2 = Math.min(100, Math.max(0, cnSoil * (100 + cnMan) / 100));
