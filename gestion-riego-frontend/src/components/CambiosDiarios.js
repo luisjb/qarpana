@@ -5,9 +5,9 @@ import {
     FormControl, InputLabel, Table, TableBody, TableCell,
     TableContainer, TableHead, TableRow, Paper, Dialog,
     DialogActions, DialogContent, DialogTitle, IconButton,
-    Grid, Checkbox, ListItemText, OutlinedInput
+    Grid, Checkbox, ListItemText, OutlinedInput, Tooltip
 } from '@mui/material';
-import { Edit, Delete, CloudUpload } from '@mui/icons-material';
+import { Edit, Delete, CloudUpload, InfoOutlined } from '@mui/icons-material';
 
 function CambiosDiarios() {
     const [campos, setCampos] = useState([]);
@@ -420,6 +420,63 @@ function CambiosDiarios() {
         console.log('===================');
     };
 
+    const buildCNTooltip = (cambio, prevCambio, loteData) => {
+        const pp = parseFloat(cambio.precipitaciones) || 0;
+        const riego = parseFloat(cambio.riego_cantidad) || 0;
+        const au1mPrev = prevCambio?.agua_util_1m !== null && prevCambio?.agua_util_1m !== undefined
+            ? parseFloat(prevCambio.agua_util_1m)
+            : null;
+        const auPmp = parseFloat(loteData?.au_pmp);
+        const titaSupPmp = parseFloat(loteData?.tita_sup_pmp);
+        const titaSupCc = parseFloat(loteData?.tita_sup_cc);
+        const cnSoil = parseFloat(loteData?.cn_soil);
+        const cnMan = parseFloat(loteData?.cn_man) || 0;
+
+        const lines = [];
+        lines.push(`Día: ${cambio.dias ?? '-'} | Fecha: ${formatDate(cambio.fecha_cambio)}`);
+        lines.push(`PP bruta: ${pp.toFixed(2)} mm | Riego: ${riego.toFixed(2)} mm`);
+        lines.push(`AU 1m día anterior: ${au1mPrev !== null ? au1mPrev.toFixed(2) + ' mm' : 'sin dato'}`);
+
+        if (!loteData?.cn_soil || isNaN(cnSoil) || cnSoil <= 0) {
+            lines.push('Método: fórmula antigua (2.43 × PP^0.667)');
+            if (pp > 0) lines.push(`PPEF = ${(2.43 * Math.pow(pp, 0.667)).toFixed(2)} mm`);
+        } else {
+            const CN2 = Math.min(100, Math.max(0, cnSoil * (100 + cnMan) / 100));
+            let CN1 = -16.91 + 1.348*CN2 - 0.01379*CN2**2 + 0.0001172*CN2**3;
+            CN1 = Math.max(0, CN1);
+            let CN3 = 2.5838 + 1.9449*CN2 - 0.014216*CN2**2 + 0.000045829*CN2**3;
+            CN3 = Math.max(CN2, CN3);
+            lines.push(`CN2=${CN2.toFixed(1)} CN1=${CN1.toFixed(1)} CN3=${CN3.toFixed(1)}`);
+
+            const denom = titaSupCc - titaSupPmp;
+            let CN, titaSup, wRel;
+            if (!isNaN(auPmp) && au1mPrev !== null && denom > 0) {
+                titaSup = (auPmp + au1mPrev) / 1000;
+                wRel = (titaSup - titaSupPmp) / denom;
+                CN = Math.min(100, CN1 + wRel * (CN3 - CN1));
+                lines.push(`θ_sup = (${auPmp}+${au1mPrev.toFixed(1)})/1000 = ${titaSup.toFixed(3)} m³/m³`);
+                lines.push(`W_REL = (${titaSup.toFixed(3)}-${titaSupPmp})/(${titaSupCc}-${titaSupPmp}) = ${wRel.toFixed(3)}`);
+                lines.push(`CN = ${CN1.toFixed(1)} + ${wRel.toFixed(3)}×(${CN3.toFixed(1)}-${CN1.toFixed(1)}) = ${CN.toFixed(2)}`);
+            } else {
+                CN = CN2;
+                lines.push(`CN = CN2 = ${CN2.toFixed(1)} (sin θ_sup dinámico)`);
+            }
+
+            const calcLine = (P, label) => {
+                if (P <= 0) return;
+                const S = 254 * (100/CN - 1);
+                const umbral = 0.2 * S;
+                let RO = 0;
+                if (P > umbral) RO = Math.pow(P - umbral, 2) / (P + 0.8*S);
+                const ppef = Math.max(0, P - RO);
+                lines.push(`${label}: S=${S.toFixed(2)} 0.2S=${umbral.toFixed(2)} RO=${RO.toFixed(2)} → PPEF=${ppef.toFixed(2)} mm`);
+            };
+            calcLine(pp, 'PP');
+            calcLine(riego, 'Riego');
+        }
+        return lines.join('\n');
+    };
+
     return (
         <Container maxWidth="xl">
             <Typography variant="h4" gutterBottom>
@@ -516,7 +573,7 @@ function CambiosDiarios() {
                         </TableRow>
                     </TableHead>
                     <TableBody>
-                        {cambiosDiarios.map((cambio) => (
+                        {cambiosDiarios.map((cambio, index) => (
                             <TableRow key={cambio.id}>
                                 <TableCell>
                                     {cambio.fecha_cambio ? formatDate(cambio.fecha_cambio) : '-'}
@@ -530,7 +587,24 @@ function CambiosDiarios() {
                                 <TableCell>{cambio.evapotranspiracion !== null ? parseFloat(cambio.evapotranspiracion).toFixed(2) : '-'}</TableCell>
                                 <TableCell>{cambio.correccion_agua !== null ? parseFloat(cambio.correccion_agua).toFixed(2) : '-'}</TableCell>
                                 <TableCell>{cambio.etc !== null ? parseFloat(cambio.etc).toFixed(2) : '-'}</TableCell>
-                                <TableCell>{cambio.lluvia_efectiva !== null ? parseFloat(cambio.lluvia_efectiva).toFixed(2) : '-'}</TableCell>
+                                <TableCell>
+                                    <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                                        {cambio.lluvia_efectiva !== null ? parseFloat(cambio.lluvia_efectiva).toFixed(2) : '-'}
+                                        {isAdmin && (parseFloat(cambio.precipitaciones) > 0 || parseFloat(cambio.riego_cantidad) > 0) && (
+                                            <Tooltip
+                                                title={
+                                            <pre style={{ margin: 0, fontSize: 11, fontFamily: 'monospace', whiteSpace: 'pre-wrap' }}>
+                                                {buildCNTooltip(cambio, cambiosDiarios[index + 1], lotes.find(l => String(l.id) === String(selectedLote)))}
+                                            </pre>
+                                        }
+                                                placement="left"
+                                                arrow
+                                            >
+                                                <InfoOutlined style={{ fontSize: 14, color: '#888', cursor: 'help' }} />
+                                            </Tooltip>
+                                        )}
+                                    </span>
+                                </TableCell>
                                 <TableCell>
                                     <IconButton onClick={() => handleEdit(cambio)} color="primary">
                                         <Edit />
